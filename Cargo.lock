@@ -5,7 +5,7 @@ version = 4
 [[package]]
 name = "farm_nav"
 version = "0.1.0"
-source = "git+https://github.com/moritzbrantner/farm-nav?rev=50368a70f523b17d18f4c634cbbf3151d924311a#50368a70f523b17d18f4c634cbbf3151d924311a"
+source = "git+https://github.com/moritzbrantner/farm-nav?rev=20464bab9ac083fe73650a66695a210de19c756d#20464bab9ac083fe73650a66695a210de19c756d"
 
 [[package]]
 name = "settlement_game"
