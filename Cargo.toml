@@ -11,4 +11,4 @@ publish = false
 crate-type = ["rlib", "cdylib"]
 
 [dependencies]
-farm_nav = { git = "https://github.com/moritzbrantner/farm-nav", rev = "20464bab9ac083fe73650a66695a210de19c756d" }
+farm_nav = { git = "https://github.com/moritzbrantner/farm-nav", rev = "dab021f1668799180d76c27c801645c65de00c45" }
