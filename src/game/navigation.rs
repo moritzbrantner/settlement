@@ -5,6 +5,11 @@ use farm_nav::{NavDomain, PathRequest, astar};
 const MIN_MOVEMENT_COST: f64 = 0.5;
 const BLOCKER_PENALTY_COST: f64 = 25.0;
 
+/// No path between two tiles costs less than this.
+pub(super) fn minimum_path_cost(from: GridPos, to: GridPos) -> f64 {
+    from.manhattan_distance(to) as f64 * MIN_MOVEMENT_COST
+}
+
 struct SettlementNavDomain<'a> {
     game: &'a SettlementGame,
     nav_version: u64,
@@ -46,7 +51,7 @@ impl NavDomain for SettlementNavDomain<'_> {
     }
 
     fn heuristic(&self, from: Self::Node, goal: Self::Node, _: Self::Profile) -> f32 {
-        from.manhattan_distance(goal) as f32 * MIN_MOVEMENT_COST as f32
+        minimum_path_cost(from, goal) as f32
     }
 
     fn version(&self) -> u64 {

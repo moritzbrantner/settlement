@@ -1,7 +1,7 @@
-use super::{RouteProgress, SettlementGame};
+use super::{RouteProgress, SettlementGame, navigation::minimum_path_cost};
 use crate::{
-    Building, BuildingId, EPSILON, EconomyTickResult, PathOptions, PathResult, ResourceStack,
-    StorageBuilding, WorkerId, WorkerState,
+    Building, BuildingId, EPSILON, EconomyTickResult, GridPos, PathOptions, PathResult,
+    ResourceStack, StorageBuilding, WorkerId, WorkerState,
 };
 
 impl SettlementGame {
@@ -25,26 +25,44 @@ impl SettlementGame {
     ) -> Option<(BuildingId, PathResult)> {
         let building = self.buildings.get(&production_building)?;
         let production = building.production_data()?;
-        let mut best: Option<(BuildingId, PathResult)> = None;
+        let mut candidates: Vec<(f64, BuildingId, GridPos)> = self
+            .buildings
+            .iter()
+            .filter(|(_, candidate)| {
+                candidate.storage_data().is_some_and(|storage| {
+                    storage.accepts(&production.resource_type) && storage.free_capacity() > EPSILON
+                })
+            })
+            .map(|(&storage_id, candidate)| {
+                let minimum_cost = minimum_path_cost(building.position, candidate.position);
+                (minimum_cost, storage_id, candidate.position)
+            })
+            .collect();
+        candidates
+            .sort_unstable_by(|left, right| left.0.total_cmp(&right.0).then(left.1.cmp(&right.1)));
 
-        for (&storage_id, storage_building) in &self.buildings {
-            let Some(storage) = storage_building.storage_data() else {
-                continue;
-            };
-            if !storage.accepts(&production.resource_type) || storage.free_capacity() <= EPSILON {
-                continue;
+        // Nearest first, so the search can stop once no remaining storage can be cheaper.
+        // Equal costs go to the lowest building id.
+        let mut best: Option<(BuildingId, PathResult)> = None;
+        for (minimum_cost, storage_id, position) in candidates {
+            if best
+                .as_ref()
+                .is_some_and(|(_, current)| minimum_cost > current.total_movement_cost)
+            {
+                break;
             }
-            let path = self.find_path(
-                building.position,
-                storage_building.position,
-                PathOptions::worker(),
-            );
+            let path = self.find_path(building.position, position, PathOptions::worker());
             if !path.found {
                 continue;
             }
-            match &best {
-                Some((_, current)) if current.total_movement_cost <= path.total_movement_cost => {}
-                _ => best = Some((storage_id, path)),
+            let cheaper = best.as_ref().is_none_or(|(current_id, current)| {
+                path.total_movement_cost
+                    .total_cmp(&current.total_movement_cost)
+                    .then(storage_id.cmp(current_id))
+                    .is_lt()
+            });
+            if cheaper {
+                best = Some((storage_id, path));
             }
         }
 

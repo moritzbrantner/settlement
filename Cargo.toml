@@ -12,3 +12,7 @@ crate-type = ["rlib", "cdylib"]
 
 [dependencies]
 farm_nav = { git = "https://github.com/moritzbrantner/farm-nav", rev = "dab021f1668799180d76c27c801645c65de00c45" }
+
+[[bench]]
+name = "worker_dispatch"
+harness = false
