@@ -86,6 +86,8 @@ impl SettlementGame {
         self.nav_version = self.nav_version.wrapping_add(1);
     }
 
+    /// Moves a unit along its route and reports whether it arrived. A route that has become
+    /// impassable is dropped, so that the unit's next step plans a new one.
     pub(super) fn advance_unit_route(
         &mut self,
         delta_time: f64,
@@ -122,10 +124,12 @@ impl SettlementGame {
                 .unwrap_or(fallback_position)
         };
 
+        let mut blocked = false;
         while remaining_budget > EPSILON && !route.is_finished() {
             let next_pos = route.path[route.next_index + 1];
             let Some(edge_cost) = self.tile_movement_cost(next_pos, path_options) else {
-                return false;
+                blocked = true;
+                break;
             };
             let remaining_edge_cost = edge_cost - route.progress_on_edge;
             if remaining_budget + EPSILON >= remaining_edge_cost {
@@ -147,6 +151,14 @@ impl SettlementGame {
         } else if let Some(worker) = self.workers.get_mut(&unit_id) {
             worker.position = current_position;
             self.worker_routes.insert(unit_id, route.clone());
+        }
+        if blocked {
+            if is_raider {
+                self.raider_routes.remove(&unit_id);
+            } else {
+                self.worker_routes.remove(&unit_id);
+            }
+            return false;
         }
 
         route.is_finished()

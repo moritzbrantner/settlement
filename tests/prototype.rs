@@ -461,3 +461,101 @@ fn pathfinding_reports_found_length_cost_and_next_step() {
     assert_eq!(result.next_step(), Some(GridPos::new(1, 0)));
     assert!(result.total_movement_cost < 2.0);
 }
+
+fn stored(game: &SettlementGame, storage_id: u32, resource: &str) -> f64 {
+    game.buildings
+        .get(&storage_id)
+        .and_then(Building::storage_data)
+        .and_then(|storage| storage.stored.get(resource).copied())
+        .unwrap_or(0.0)
+}
+
+#[test]
+fn workers_keep_delivering_after_the_map_changes_under_them() {
+    for busy_seconds in [3.0, 11.0] {
+        let mut game = configured_game(9, 7);
+        game.add_production_building(GridPos::new(1, 3), "food", 1.0, 20.0);
+        let storage_id = game.add_storage_building(GridPos::new(7, 3), 200.0);
+
+        // The worker is on its way to the storage, or back from it.
+        game.tick_economy(busy_seconds);
+        let before = stored(&game, storage_id, "food");
+        game.place_road(GridPos::new(0, 0));
+        game.tick_economy(60.0);
+
+        assert!(
+            stored(&game, storage_id, "food") > before + 20.0,
+            "worker stuck after a road was placed at {busy_seconds} s"
+        );
+    }
+}
+
+#[test]
+fn workers_route_around_an_obstacle_built_during_a_raid() {
+    let mut game = configured_game(9, 7);
+    game.add_production_building(GridPos::new(1, 3), "food", 1.0, 20.0);
+    let storage_id = game.add_storage_building(GridPos::new(7, 3), 200.0);
+    game.tick_economy(3.0);
+
+    game.start_raid(RaidDefinition {
+        name: "quiet_night".into(),
+        waves: Vec::new(),
+    });
+    game.add_obstacle(GridPos::new(5, 3), 30.0);
+    assert!(game.tick_raid(0.25).is_some());
+    game.tick_economy(60.0);
+
+    assert!(stored(&game, storage_id, "food") > 20.0);
+}
+
+#[test]
+fn goods_that_do_not_fit_into_storage_are_not_lost() {
+    let mut game = configured_game(9, 7);
+    game.add_production_building(GridPos::new(1, 3), "food", 1.0, 20.0);
+    game.add_production_building(GridPos::new(1, 4), "food", 1.0, 20.0);
+    let storage_id = game.add_storage_building(GridPos::new(7, 3), 21.0);
+
+    game.tick_economy(100.0);
+    let new_storage_id = game.add_storage_building(GridPos::new(7, 5), 200.0);
+    game.tick_economy(100.0);
+
+    let metrics = game.get_debug_metrics();
+    let produced = metrics.production_output_per_day["food"];
+    let buffered: f64 = metrics.resources_stuck_in_production_buffers.values().sum();
+    let carried: f64 = game
+        .workers
+        .values()
+        .filter_map(|worker| worker.carrying.as_ref())
+        .map(|stack| stack.amount)
+        .sum();
+    let accounted = stored(&game, storage_id, "food")
+        + stored(&game, new_storage_id, "food")
+        + buffered
+        + carried;
+    assert!(
+        (produced - accounted).abs() < EPSILON,
+        "produced {produced}, accounted for {accounted}"
+    );
+}
+
+#[test]
+fn retreating_raiders_escape_after_the_map_changes() {
+    let mut game = configured_game(7, 7);
+    let storage_id = game.add_storage_building(GridPos::new(3, 4), 100.0);
+    game.add_storage_resource(storage_id, "grain", 4.0);
+    game.start_raid(single_wave_raid(RaiderTemplate::normal()));
+    tick_raid_until(
+        &mut game,
+        |game| {
+            game.raiders
+                .values()
+                .any(|raider| matches!(raider.state, RaiderState::Retreating))
+        },
+        80,
+    );
+
+    game.place_road(GridPos::new(0, 0));
+    tick_raid_until(&mut game, |game| game.last_raid_result().is_some(), 80);
+
+    assert_eq!(game.last_raid_result().unwrap().raiders_escaped, 1);
+}

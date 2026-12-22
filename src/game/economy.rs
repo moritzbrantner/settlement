@@ -176,6 +176,15 @@ impl SettlementGame {
         match worker.state {
             WorkerState::Idle => self.try_dispatch_worker(worker_id),
             WorkerState::Delivering { storage_id } => {
+                if !self.worker_routes.contains_key(&worker_id)
+                    && !self.assign_worker_delivery_route(worker_id, storage_id)
+                {
+                    // The storage is out of reach: carry the goods back home.
+                    if let Some(worker) = self.workers.get_mut(&worker_id) {
+                        worker.state = WorkerState::Returning;
+                    }
+                    return;
+                }
                 let reached = self.advance_unit_route(
                     delta_time,
                     worker.position,
@@ -190,6 +199,9 @@ impl SettlementGame {
                 }
             }
             WorkerState::Returning => {
+                if !self.worker_routes.contains_key(&worker_id) {
+                    self.assign_worker_return_route(worker_id);
+                }
                 let reached = self.advance_unit_route(
                     delta_time,
                     worker.position,
@@ -206,6 +218,7 @@ impl SettlementGame {
                             .map(|building| building.position)
                             .unwrap_or(worker.position);
                     }
+                    self.return_undelivered_goods(worker_id);
                     self.worker_routes.remove(&worker_id);
                 }
             }
@@ -267,7 +280,46 @@ impl SettlementGame {
         self.delivery_path_cost_count += 1;
     }
 
+    /// Puts goods that did not fit into storage back into the home buffer. The buffer may
+    /// exceed its capacity by up to one load, which only pauses production.
+    fn return_undelivered_goods(&mut self, worker_id: WorkerId) {
+        let Some(worker) = self.workers.get_mut(&worker_id) else {
+            return;
+        };
+        let Some(production) = self
+            .buildings
+            .get_mut(&worker.home_production)
+            .and_then(Building::production_data_mut)
+        else {
+            return;
+        };
+        if let Some(goods) = worker.carrying.take() {
+            production.output_buffer.amount += goods.amount;
+        }
+    }
+
+    fn assign_worker_delivery_route(
+        &mut self,
+        worker_id: WorkerId,
+        storage_id: BuildingId,
+    ) -> bool {
+        let (Some(worker), Some(storage)) = (
+            self.workers.get(&worker_id),
+            self.buildings.get(&storage_id),
+        ) else {
+            return false;
+        };
+        let path = self.find_path(worker.position, storage.position, PathOptions::worker());
+        let Some(route) = RouteProgress::from_path(&path) else {
+            return false;
+        };
+        self.worker_routes.insert(worker_id, route);
+        true
+    }
+
     fn assign_worker_return_route(&mut self, worker_id: WorkerId) {
+        // Forget the finished delivery route: without a way home, it would count as arrival.
+        self.worker_routes.remove(&worker_id);
         let Some(worker) = self.workers.get(&worker_id).cloned() else {
             return;
         };

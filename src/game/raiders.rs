@@ -375,6 +375,9 @@ impl SettlementGame {
                 }
             }
             RaiderState::Retreating => {
+                if !self.raider_routes.contains_key(&raider_id) {
+                    self.assign_raider_retreat_route(raider_id);
+                }
                 let escaped = self.advance_unit_route(
                     delta_time,
                     raider.position,
