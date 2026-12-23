@@ -41,9 +41,9 @@ fn generate_candidate(spec: &SettlementMapSpec, seed: u64) -> GeneratedSettlemen
     let spawn = GridPos::new(spec.width / 2, spec.height / 2);
     let protected = protected_positions(spec, spawn);
 
-    let water_blobs = ((spec.min_water_tiles.max(1) + 11) / 12).clamp(1, 4);
-    let forest_blobs = ((spec.min_forest_tiles.max(1) + 11) / 12).clamp(1, 5);
-    let fertile_blobs = ((spec.min_fertile_tiles.max(1) + 11) / 12).clamp(1, 5);
+    let water_blobs = spec.min_water_tiles.max(1).div_ceil(12).clamp(1, 4);
+    let forest_blobs = spec.min_forest_tiles.max(1).div_ceil(12).clamp(1, 5);
+    let fertile_blobs = spec.min_fertile_tiles.max(1).div_ceil(12).clamp(1, 5);
 
     for _ in 0..water_blobs {
         if let Some(center) =
@@ -304,7 +304,7 @@ fn paint_blob(
 }
 
 fn spawn_roads(spec: &SettlementMapSpec, spawn: GridPos) -> Vec<GridPos> {
-    let arm = spec.starting_clear_radius.min(2).max(1);
+    let arm = spec.starting_clear_radius.clamp(1, 2);
     let mut roads = vec![spawn];
     for offset in 1..=arm {
         for position in [
