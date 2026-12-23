@@ -3,8 +3,7 @@
 ## Status
 
 - Prototype.
-- Intentionally not a full repo-integrated vertical slice in the current repo state.
-- Present on disk as the `settlement_game` crate, but excluded from the root workspace and root CI surface.
+- A simulation crate (`settlement_game`) and a separate browser prototype, not a finished game.
 
 ## High-Level Pitch
 
@@ -16,11 +15,11 @@ The player is tuning a vulnerable frontier settlement. The intended fantasy is t
 
 ## Current Implemented Experience
 
-The strongest evidence for the current game comes from the `SettlementGame` simulation API, the prototype tests in `games/settlement/tests/prototype.rs`, and the browser prototype in `games/settlement/visualization`.
+The strongest evidence for the current game comes from the `SettlementGame` simulation API, the prototype tests in `tests/prototype.rs`, and the browser prototype in `visualization`.
 
-The prototype already supports a grid map, terrain costs, roads, production buildings, storage buildings, worker logistics, blockers, defenses, raid lanes, multi-wave raids, looting, retreat, ruin creation, resource recovery, and debug metrics. The repo README also states that this crate is intentionally excluded from workspace-level commands and CI coverage in the current state.
+The prototype already supports a grid map, terrain costs, roads, production buildings, storage buildings, worker logistics, blockers, defenses, raid lanes, multi-wave raids, looting, retreat, ruin creation, resource recovery, and debug metrics.
 
-This should be read as a system prototype. It is not yet a polished, repo-integrated vertical slice.
+This should be read as a system prototype. It is not yet a polished vertical slice.
 
 ## Core Gameplay Loop
 
@@ -65,8 +64,7 @@ Unlike Zoo and Raid Defense, the prototype does not yet expose a polished object
 
 - Rust prototype API: `SettlementGame` exposes simulation construction, economy ticking, raid ticking, map edits, and raid configuration.
 - Deterministic simulation harness: tests exercise the core loop directly through code and assert on measurable outcomes.
-- Repo-local crate surface: the crate can be worked on independently, but it is not wired into the root workspace members.
-- Browser prototype: `games/settlement/visualization` provides a local visualization surface for layout and pacing iteration.
+- Browser prototype: `visualization` provides a local visualization surface for layout and pacing iteration.
 - No integrated server surface is present in this repo state.
 - The browser prototype remains lightweight and is not yet a polished production-facing UI surface.
 
@@ -76,7 +74,7 @@ Unlike Zoo and Raid Defense, the prototype does not yet expose a polished object
 - Campaign framing and long-term progression are missing.
 - A player-facing UI and onboarding layer are missing.
 - Content breadth is narrow and tuned for systems exploration.
-- Workspace-level integration and CI coverage are intentionally absent from the root repo configuration.
+- The browser prototype keeps its own state and does not run the Rust simulation.
 
 ## Near-Term Roadmap
 
@@ -89,8 +87,7 @@ The next coherent milestone is to tighten the prototype into a clearer optimize-
 
 ## Source Anchors
 
-- [../../README.md](../../README.md)
-- [../../Cargo.toml](../../Cargo.toml)
+- [Cargo.toml](Cargo.toml)
 - [src/lib.rs](src/lib.rs)
 - [tests/prototype.rs](tests/prototype.rs)
 - [visualization/package.json](visualization/package.json)
