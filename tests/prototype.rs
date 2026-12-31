@@ -1,6 +1,7 @@
 use settlement_game::{
     Building, BuildingKind, DefenseBuilding, DefenseWeapon, GridPos, LaneDefinition, PathOptions,
-    RaidDefinition, RaiderState, RaiderTemplate, SettlementGame, SimulationConfig, WaveDefinition,
+    RaidDefinition, RaiderState, RaiderTemplate, SettlementGame, SimulationConfig, TerrainType,
+    WaveDefinition,
 };
 
 const EPSILON: f64 = 0.000_1;
@@ -558,4 +559,206 @@ fn retreating_raiders_escape_after_the_map_changes() {
     tick_raid_until(&mut game, |game| game.last_raid_result().is_some(), 80);
 
     assert_eq!(game.last_raid_result().unwrap().raiders_escaped, 1);
+}
+
+/// Closes the row below the north lane except for a gap in the lane's column: with water in
+/// column `water_x`, with strong obstacles everywhere else.
+fn close_row_below_north_lane(
+    game: &mut SettlementGame,
+    width: i32,
+    water_x: Option<i32>,
+) -> GridPos {
+    let gap = GridPos::new(width / 2, 1);
+    for x in (0..width).filter(|x| *x != gap.x) {
+        if water_x == Some(x) {
+            game.set_terrain(GridPos::new(x, 1), TerrainType::Water);
+        } else {
+            game.add_obstacle(GridPos::new(x, 1), 1_000.0);
+        }
+    }
+    gap
+}
+
+/// Starts a raid of one raider, lets it loot and turn back, and then closes the gap with a gate.
+fn seal_in_a_retreating_raider(
+    game: &mut SettlementGame,
+    gap: GridPos,
+    gate_hit_points: f64,
+) -> u32 {
+    let storage_id = game.add_storage_building(GridPos::new(3, 4), 100.0);
+    game.add_storage_resource(storage_id, "grain", 4.0);
+    game.start_raid(single_wave_raid(RaiderTemplate::normal()));
+    tick_raid_until(
+        game,
+        |game| {
+            game.raiders
+                .values()
+                .any(|raider| matches!(raider.state, RaiderState::Retreating))
+        },
+        80,
+    );
+    game.add_obstacle(gap, gate_hit_points)
+}
+
+fn tick_raid_until_the_raider_hits(game: &mut SettlementGame, gate: u32) {
+    tick_raid_until(
+        game,
+        |game| {
+            game.get_debug_metrics()
+                .buildings_damaged
+                .contains_key(&gate)
+                && game
+                    .raiders
+                    .values()
+                    .all(|raider| matches!(raider.state, RaiderState::BreakingOut))
+        },
+        80,
+    );
+}
+
+#[test]
+fn a_raider_sealed_in_after_looting_breaks_out_instead_of_vanishing() {
+    let mut game = configured_game(7, 7);
+    let exit = GridPos::new(3, 0);
+    let gap = close_row_below_north_lane(&mut game, 7, None);
+    let storage_id = game.add_storage_building(GridPos::new(3, 3), 100.0);
+    game.add_storage_resource(storage_id, "grain", 4.0);
+    game.start_raid(single_wave_raid(RaiderTemplate::normal()));
+
+    // The raider is through the gap but not yet at the storage, so the route it finishes at the
+    // storage is planned after the gap closes.
+    tick_raid_until(
+        &mut game,
+        |game| game.raiders.values().any(|raider| raider.position.y >= 2),
+        80,
+    );
+    assert!(
+        game.raiders
+            .values()
+            .all(|raider| matches!(raider.state, RaiderState::MovingToStorage))
+    );
+    let gate = game.add_obstacle(gap, 4.0);
+
+    let mut position_before_last_step = exit;
+    let mut result = None;
+    for _ in 0..400 {
+        position_before_last_step = game.raiders.values().next().unwrap().position;
+        result = game.tick_raid(0.25);
+        if result.is_some() {
+            break;
+        }
+    }
+    let result = result.expect("the raid ends");
+
+    assert!((result.stolen_resources["grain"] - 4.0).abs() < EPSILON);
+    assert_eq!(result.raiders_escaped, 1);
+    assert!(
+        position_before_last_step.manhattan_distance(exit) <= 1,
+        "the raider left the map from {position_before_last_step:?}"
+    );
+    assert_eq!(result.destroyed_buildings, vec![gate]);
+}
+
+#[test]
+fn a_retreating_raider_that_gets_sealed_in_breaks_out_and_the_day_goes_on() {
+    let mut game = configured_game(7, 7);
+    let gap = close_row_below_north_lane(&mut game, 7, None);
+    game.add_production_building(GridPos::new(1, 5), "food", 1.0, 20.0);
+    let produced = |game: &SettlementGame| {
+        game.get_debug_metrics()
+            .production_output_per_day
+            .get("food")
+            .copied()
+            .unwrap_or(0.0)
+    };
+
+    let gate = seal_in_a_retreating_raider(&mut game, gap, 4.0);
+    game.tick_economy(5.0);
+    assert_eq!(produced(&game), 0.0, "the economy rests during a raid");
+    tick_raid_until(&mut game, |game| game.last_raid_result().is_some(), 200);
+
+    let result = game.last_raid_result().unwrap();
+    assert_eq!(result.raiders_escaped, 1);
+    assert_eq!(result.destroyed_buildings, vec![gate]);
+    assert!(game.current_raid().is_none());
+    game.tick_economy(5.0);
+    assert!(
+        produced(&game) > 0.0,
+        "the economy runs again after the raid"
+    );
+}
+
+#[test]
+fn a_raider_breaking_out_takes_a_way_that_opens_and_leaves_the_gate_standing() {
+    let mut game = configured_game(7, 7);
+    let gap = close_row_below_north_lane(&mut game, 7, Some(2));
+    let gate = seal_in_a_retreating_raider(&mut game, gap, 1_000.0);
+    tick_raid_until_the_raider_hits(&mut game, gate);
+
+    game.set_terrain(GridPos::new(2, 1), TerrainType::Ground);
+    assert!(game.tick_raid(0.25).is_none());
+    assert!(
+        game.raiders
+            .values()
+            .all(|raider| matches!(raider.state, RaiderState::Retreating)
+                && raider.target_blocker.is_none())
+    );
+    let damage_when_the_way_opened = game.get_debug_metrics().buildings_damaged[&gate];
+    tick_raid_until(&mut game, |game| game.last_raid_result().is_some(), 200);
+
+    let result = game.last_raid_result().unwrap();
+    assert_eq!(result.raiders_escaped, 1);
+    assert!(result.destroyed_buildings.is_empty());
+    assert_eq!(result.damaged_buildings[&gate], damage_when_the_way_opened);
+}
+
+#[test]
+fn a_raider_killed_while_breaking_out_ends_the_raid_and_drops_its_loot() {
+    let mut game = configured_game(7, 7);
+    let gap = close_row_below_north_lane(&mut game, 7, None);
+    let gate = seal_in_a_retreating_raider(&mut game, gap, 1_000.0);
+    tick_raid_until_the_raider_hits(&mut game, gate);
+
+    game.add_defense_building(GridPos::new(2, 3), 50.0, 2, 0.5);
+    tick_raid_until(&mut game, |game| game.last_raid_result().is_some(), 200);
+
+    let result = game.last_raid_result().unwrap();
+    assert_eq!(result.raiders_killed, 1);
+    assert_eq!(result.raiders_escaped, 0);
+    assert!(result.destroyed_buildings.is_empty());
+    assert!((result.recovered_resources["grain"] - 3.0).abs() < EPSILON);
+    assert!(game.current_raid().is_none());
+}
+
+#[test]
+fn a_raider_shut_in_by_water_waits_at_the_storage_until_the_way_opens() {
+    let mut game = configured_game(7, 7);
+    let gap = GridPos::new(3, 1);
+    for x in (0..7).filter(|x| *x != gap.x) {
+        game.set_terrain(GridPos::new(x, 1), TerrainType::Water);
+    }
+    let storage_position = GridPos::new(3, 3);
+    let storage_id = game.add_storage_building(storage_position, 100.0);
+    game.add_storage_resource(storage_id, "grain", 4.0);
+    game.start_raid(single_wave_raid(RaiderTemplate::normal()));
+    tick_raid_until(
+        &mut game,
+        |game| game.raiders.values().any(|raider| raider.position.y >= 2),
+        80,
+    );
+
+    // Water is nothing a raider can break, so there is no way out at all.
+    game.set_terrain(gap, TerrainType::Water);
+    for _ in 0..200 {
+        assert!(game.tick_raid(0.25).is_none());
+    }
+    assert!(game.raiders.values().all(|raider| {
+        matches!(raider.state, RaiderState::Retreating) && raider.position == storage_position
+    }));
+
+    game.set_terrain(gap, TerrainType::Ground);
+    tick_raid_until(&mut game, |game| game.last_raid_result().is_some(), 80);
+    let result = game.last_raid_result().unwrap();
+    assert_eq!(result.raiders_escaped, 1);
+    assert!(result.destroyed_buildings.is_empty());
 }

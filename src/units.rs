@@ -130,6 +130,8 @@ pub enum RaiderState {
     DestroyingBlocker,
     Looting,
     Retreating,
+    /// Sealed in on the way out: destroying the blocker in `target_blocker` to reach the exit.
+    BreakingOut,
     Dead,
     Escaped,
 }

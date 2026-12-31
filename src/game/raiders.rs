@@ -325,27 +325,13 @@ impl SettlementGame {
                 if !self.raider_routes.contains_key(&raider_id) || self.paths_dirty {
                     self.ensure_raider_storage_target(raider_id);
                 }
-                let reached = self.advance_unit_route(
-                    delta_time,
-                    raider.position,
-                    raider_id,
-                    PathOptions::raider(),
-                    true,
-                );
-                if reached || self.is_adjacent_to_building(raider_id, blocker_id) {
-                    self.damage_building(Attacker::Raider(raider_id), blocker_id, delta_time);
-                    if self
-                        .buildings
-                        .get(&blocker_id)
-                        .is_none_or(Building::is_destroyed)
-                    {
-                        if let Some(raider) = self.raiders.get_mut(&raider_id) {
-                            raider.target_blocker = None;
-                            raider.state = RaiderState::MovingToStorage;
-                        }
-                        self.raider_routes.remove(&raider_id);
-                        self.recalculate_paths_after_map_change();
+                if self.attack_blocker(raider_id, blocker_id, delta_time) {
+                    if let Some(raider) = self.raiders.get_mut(&raider_id) {
+                        raider.target_blocker = None;
+                        raider.state = RaiderState::MovingToStorage;
                     }
+                    self.raider_routes.remove(&raider_id);
+                    self.recalculate_paths_after_map_change();
                 }
             }
             RaiderState::Looting => {
@@ -374,9 +360,22 @@ impl SettlementGame {
                     self.assign_raider_retreat_route(raider_id);
                 }
             }
-            RaiderState::Retreating => {
+            RaiderState::Retreating | RaiderState::BreakingOut => {
+                // A map change drops the route, so the way out is planned again: it may have
+                // opened, or closed.
                 if !self.raider_routes.contains_key(&raider_id) {
                     self.assign_raider_retreat_route(raider_id);
+                }
+                let blocker_id = self
+                    .raiders
+                    .get(&raider_id)
+                    .filter(|raider| matches!(raider.state, RaiderState::BreakingOut))
+                    .and_then(|raider| raider.target_blocker);
+                if let Some(blocker_id) = blocker_id {
+                    if self.attack_blocker(raider_id, blocker_id, delta_time) {
+                        self.assign_raider_retreat_route(raider_id);
+                    }
+                    return;
                 }
                 let escaped = self.advance_unit_route(
                     delta_time,
@@ -397,6 +396,28 @@ impl SettlementGame {
             }
             RaiderState::Dead | RaiderState::Escaped => {}
         }
+    }
+
+    /// Walks the raider to the blocker and attacks it from the tile next to it. Reports whether
+    /// the blocker is gone.
+    fn attack_blocker(
+        &mut self,
+        raider_id: RaiderId,
+        blocker_id: BuildingId,
+        delta_time: f64,
+    ) -> bool {
+        let Some(position) = self.raiders.get(&raider_id).map(|raider| raider.position) else {
+            return false;
+        };
+        let reached =
+            self.advance_unit_route(delta_time, position, raider_id, PathOptions::raider(), true);
+        if !reached && !self.is_adjacent_to_building(raider_id, blocker_id) {
+            return false;
+        }
+        self.damage_building(Attacker::Raider(raider_id), blocker_id, delta_time);
+        self.buildings
+            .get(&blocker_id)
+            .is_none_or(Building::is_destroyed)
     }
 
     fn ensure_raider_storage_target(&mut self, raider_id: RaiderId) -> bool {
@@ -439,6 +460,9 @@ impl SettlementGame {
         true
     }
 
+    /// Turns the raider towards its exit. If blockers seal it in, it breaks through the first one
+    /// on the cheapest way out, as it does on the way in. If nothing it could break leads out, it
+    /// waits without a route and looks again on its next step.
     fn assign_raider_retreat_route(&mut self, raider_id: RaiderId) {
         let Some((position, exit)) = self
             .raiders
@@ -447,10 +471,25 @@ impl SettlementGame {
         else {
             return;
         };
+        // The route so far led somewhere else. Left in place once it is finished, it would count
+        // as arrival at the exit.
+        self.raider_routes.remove(&raider_id);
+        let open_path = self.find_path(position, exit, PathOptions::raider());
+        let (state, blocker_id, path) = if open_path.found {
+            (RaiderState::Retreating, None, open_path)
+        } else {
+            let pseudo_path = self.find_path(position, exit, PathOptions::raider_with_blockers());
+            match self.first_blocker_on_path_with_approach(position, &pseudo_path) {
+                Some((blocker_id, approach)) => {
+                    (RaiderState::BreakingOut, Some(blocker_id), approach)
+                }
+                None => (RaiderState::Retreating, None, open_path),
+            }
+        };
         if let Some(raider) = self.raiders.get_mut(&raider_id) {
-            raider.state = RaiderState::Retreating;
+            raider.state = state;
+            raider.target_blocker = blocker_id;
         }
-        let path = self.find_path(position, exit, PathOptions::raider());
         if let Some(route) = RouteProgress::from_path(&path) {
             self.raider_routes.insert(raider_id, route);
         }

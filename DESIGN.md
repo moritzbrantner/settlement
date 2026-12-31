@@ -40,7 +40,7 @@ This should be read as a system prototype. It is not yet a polished vertical sli
 - Workers: implicitly created around production flow and responsible for delivery behavior.
 - Obstacles and defenses: blockers can absorb or redirect raids, while defenses attack raiders over time.
 - Raid lanes and waves: raids spawn through named lanes with delayed multi-wave definitions.
-- Raider states: spawned, moving, destroying blockers, looting, retreating, escaped, and dead.
+- Raider states: spawned, moving, destroying blockers, looting, retreating, breaking out, escaped, and dead. A raider that obstacles seal in on its way out breaks through the first one on the cheapest way to its exit, so an obstacle built during a raid delays a raider but cannot trap it.
 - Raid outcomes: stolen resources, recovery pool, destroyed buildings, blockers destroyed, killed raiders, escaped raiders, and damage dealt.
 - Debug metrics: throughput, path cost, stolen and recovered resources, raid timing, and destruction summaries are explicit outputs.
 
